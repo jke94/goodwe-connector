@@ -510,8 +510,9 @@ cython_debug/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-# Configuration file secrets
+# Local configuration secrets
 goodwe_config.json
+.env
 
 # Data
 *.csv

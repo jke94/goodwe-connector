@@ -12,34 +12,27 @@ A python library to connect with Goodwe API Rest and get production data of sola
 
 ### A.1. Developer environment: Create virtual environment and install `requirements.txt`
 
-1. Create virtual envinroment using `pip`:
+1. Create and activate a virtual environment:
 
 ```
-python -m venv .\venv
+python3 -m venv .venv
+source .venv/bin/activate
 ```
-2. Install requirements.txt.
+2. Install the requirements into that same environment:
 
 ```
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-### A.2. Create JSON file `goodwe_config.json` like this (base repository path), with the following fields:
+### A.2. Create a local `.env` file from the [`.example.env`](./.example.env) template:
 
-- System Id
-- Account
-- Password
-
-Example of goodwe_config.json
-
+```sh
+cp .example.env .env
 ```
-{
-    "goodwe_api_connection":{
-        "system_id":"",
-        "account":"",
-        "password":""
-    }
-}
-```
+
+Replace the placeholder values with your system ID, account, and password.
+The local `.env` file is excluded from Git. The same variables can be provided
+directly through the process environment.
 
 Daily production requests use the SEMS+ web API. The `system_id` value must be
 the station ID available to the configured SEMS+ account. Authentication uses

@@ -3,13 +3,14 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
-import os.path
+import os
 import time
+from pathlib import Path
+from typing import Mapping
 
-import configparser
+from dotenv import load_dotenv
 
 from goodwe_connector.goodwe_api import GoodweApi
-from goodwe_connector.goodwe_constants import JSON_CREDENTIALS_CONFIG_FILE
 from goodwe_connector.goodwe_context import GoodweContext
 from goodwe_connector.strategies.power_generation_between_dates import PowerGenerationBetweenDays
 from goodwe_connector.strategies.power_generation_between_dates_to_csv import PowerGenerationBetweenDaysToCsv
@@ -26,14 +27,35 @@ STRATEGY_REGISTRY = {
 }
 
 
-def read_json_config(confg_file_name: str):
-    if not os.path.exists(confg_file_name):
-        print(f"Error! File: {confg_file_name}, does not exits! The file needs store the secrets for the connection.")
-        return None
-    with open(confg_file_name, encoding="utf-8") as file:
-        config = configparser.ConfigParser()
-        config.read_dict(json.load(file))
-    return config
+def read_env_config(env_file: Path | None = None) -> dict[str, str]:
+    if env_file is None:
+        env_file = Path(__file__).resolve().parent.parent / ".env"
+
+    load_dotenv(dotenv_path=env_file)
+
+    system_id = os.getenv("GOODWE_SYSTEM_ID")
+    account = os.getenv("GOODWE_ACCOUNT")
+    password = os.getenv("GOODWE_PASSWORD")
+    missing = [
+        name
+        for name, value in (
+            ("GOODWE_SYSTEM_ID", system_id),
+            ("GOODWE_ACCOUNT", account),
+            ("GOODWE_PASSWORD", password),
+        )
+        if not value
+    ]
+    if missing:
+        raise ValueError(
+            "Missing required configuration: "
+            f"{', '.join(missing)}. Set them in the root .env file or environment."
+        )
+
+    return {
+        "system_id": system_id,
+        "account": account,
+        "password": password,
+    }
 
 
 def parse_args():
@@ -49,10 +71,10 @@ def parse_args():
     return parser.parse_args()
 
 
-def build_context(args, config):
-    system_id = config["goodwe_api_connection"]["system_id"]
-    user = config["goodwe_api_connection"]["account"]
-    password = config["goodwe_api_connection"]["password"]
+def build_context(args, config: Mapping[str, str]):
+    system_id = config["system_id"]
+    user = config["account"]
+    password = config["password"]
 
     goodweapi = GoodweApi(
         system_id=system_id,
@@ -86,10 +108,7 @@ def main():
     start_time = time.time()
     args = parse_args()
 
-    config = read_json_config(JSON_CREDENTIALS_CONFIG_FILE)
-    if config is None:
-        return
-
+    config = read_env_config()
     context = build_context(args, config)
     data = context.process()
     if data is not None:

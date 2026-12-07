@@ -7,5 +7,3 @@ GOODWE_SEMS_PLUS_USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/126.0.0.0 Safari/537.36"
 )
-
-JSON_CREDENTIALS_CONFIG_FILE = 'goodwe_config.json'

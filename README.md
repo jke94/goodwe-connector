@@ -96,14 +96,13 @@ python3 sample.py power_generation_between_days_to_csv \
   --show_info
 ```
 
-Example output:
+This command creates `2026-november.csv` with semicolon-separated values:
 
-```json
-{
-    "2023-08-01": 14.5,
-    "2023-08-02": 10.7,
-    "2023-08-03": 11.5
-}
+```csv
+Date;ProductionkWh
+2026-11-01;9,6
+2026-11-02;8,75
+2026-11-03;8,77
 ```
 
 > [!WARNING]

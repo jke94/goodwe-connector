@@ -16,6 +16,9 @@ from goodwe_connector.strategies.power_generation_between_dates import PowerGene
 from goodwe_connector.strategies.power_generation_between_dates_to_csv import PowerGenerationBetweenDaysToCsv
 from goodwe_connector.strategies.power_generation_per_day import PowerGenerationPerDay
 from goodwe_connector.strategies.power_station_generated_every_five_minutes_per_day import PowerStationGeneratedEveryFiveMinutesPerDay
+from goodwe_connector.strategies.power_station_grid_export_per_hour_to_csv import (
+    PowerStationGridExportPerHourToCsv,
+)
 from goodwe_connector.strategies.power_station_monitor_detail import PowerStationMonitorDetail
 
 STRATEGY_REGISTRY = {
@@ -24,7 +27,9 @@ STRATEGY_REGISTRY = {
     "power_generation_between_days_to_csv": PowerGenerationBetweenDaysToCsv,
     "power_station_monitor_detail": PowerStationMonitorDetail,
     "power_station_generated_every_five_minutes_per_day": PowerStationGeneratedEveryFiveMinutesPerDay,
+    "power_station_grid_export_per_hour_to_csv": PowerStationGridExportPerHourToCsv,
 }
+GRID_EXPORT_STRATEGY = "power_station_grid_export_per_hour_to_csv"
 
 
 def read_env_config(env_file: Path | None = None) -> dict[str, str]:
@@ -68,7 +73,23 @@ def parse_args():
     parser.add_argument("--month", type=int, help="Month")
     parser.add_argument("--file_name", type=str, help="CSV file name")
     parser.add_argument("--show_info", action="store_true", help="Show info (for CSV strategy)")
-    return parser.parse_args()
+    parser.add_argument(
+        "--time_zone",
+        choices=("LOCAL_STATION", "PC"),
+        help="Timezone source for the hourly grid-export CSV (required for this strategy)",
+    )
+    parser.add_argument(
+        "--export_sign",
+        choices=("positive", "negative"),
+        default="positive",
+        help="pGrid sign representing export (defaults to positive)",
+    )
+    args = parser.parse_args()
+    if args.strategy == GRID_EXPORT_STRATEGY and args.time_zone is None:
+        parser.error("--time_zone is required for power_station_grid_export_per_hour_to_csv.")
+    if args.strategy != GRID_EXPORT_STRATEGY and args.time_zone is not None:
+        parser.error("--time_zone can only be used with power_station_grid_export_per_hour_to_csv.")
+    return args
 
 
 def build_context(args, config: Mapping[str, str]):
@@ -100,6 +121,10 @@ def build_context(args, config: Mapping[str, str]):
         strategy_kwargs["file_name"] = args.file_name
     if args.show_info:
         strategy_kwargs["show_info"] = args.show_info
+    if args.time_zone is not None:
+        strategy_kwargs["time_zone"] = args.time_zone
+    if args.export_sign != "positive":
+        strategy_kwargs["export_sign"] = args.export_sign
 
     return GoodweContext(goodwe_api=goodweapi, strategy=strategy_cls(**strategy_kwargs))
 

@@ -67,6 +67,7 @@ python3 sample.py <strategy> [options]
 | `power_generation_per_day` | `--date YYYY-MM-DD` |
 | `power_generation_between_days` | `--start_date YYYY-MM-DD --end_date YYYY-MM-DD` |
 | `power_generation_between_days_to_csv` | `--start_date YYYY-MM-DD --end_date YYYY-MM-DD --file_name FILE.csv --show_info` |
+| `power_station_grid_export_per_hour_to_csv` | `--date YYYY-MM-DD --file_name FILE.csv --time_zone {LOCAL_STATION,PC} [--export_sign SIGN]` |
 | `power_station_monitor_detail` | `--year YYYY --month M` |
 | `power_station_generated_every_five_minutes_per_day` | `--date YYYY-MM-DD` |
 
@@ -105,6 +106,35 @@ Date;ProductionkWh
 2026-11-03;8,77
 ```
 
+The hourly CSV uses semicolon-separated values:
+
+```csv
+Date;FromHour;ToHour;ExportedkWh
+2026-11-30;00:00;01:00;0,42
+```
+
+Export estimated grid-feed energy by hour for one day:
+
+```bash
+python3 sample.py power_station_grid_export_per_hour_to_csv \
+  --date 2026-11-30 \
+  --file_name 2026-11-30-grid-export.csv \
+  --time_zone LOCAL_STATION
+```
+
+The CSV contains 24 fixed-offset hourly intervals from `00:00` through `24:00`.
+Energy is estimated by integrating positive `pGrid` power samples (kW) from the
+undocumented SEMS+ station-history endpoint; this endpoint may change. If the
+station reports export with negative `pGrid`, pass `--export_sign negative`.
+Hours without full sample coverage, including gaps longer than five minutes,
+have an empty `ExportedkWh` value. `--time_zone` is required: choose
+`LOCAL_STATION` to read the station's configured offset from SEMS+ metadata
+(the command fails if it is unavailable), or `PC` to use the computer's offset
+for the selected date. The connector converts either offset to the sign
+convention expected by SEMS+. The API accepts one fixed offset per request, so
+days with a daylight-saving transition are not represented as 23 or 25-hour
+local days.
+
 > [!WARNING]
 > The `power_station_monitor_detail` and
 > `power_station_generated_every_five_minutes_per_day` strategies have not yet
@@ -120,5 +150,5 @@ pytest -q tests
 
 ## GoodWe API documentation
 
-- [GoodWe API Help](http://www.goodwe-power.com:82/Help)
-- [GoodWe API Swagger UI](http://www.goodwe-power.com:82/swagger/ui/index)
+- [GoodWe OpenAPI Developer Platform](https://openapi.goodwe.com/)
+- [OpenAPI Specification (English JSON)](https://iot-sgp.oss-ap-southeast-1.aliyuncs.com/developerplatform-en-US.json)

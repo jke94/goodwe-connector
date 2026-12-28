@@ -1,6 +1,6 @@
 import pytest
 
-from goodwe_connector.cli import read_env_config
+from goodwe_connector.cli import STRATEGY_REGISTRY, parse_args, read_env_config
 
 
 def test_read_env_config_loads_credentials_from_env_file(tmp_path, monkeypatch):
@@ -27,3 +27,69 @@ def test_read_env_config_reports_missing_required_variables(tmp_path, monkeypatc
 
     with pytest.raises(ValueError, match="GOODWE_SYSTEM_ID, GOODWE_ACCOUNT, GOODWE_PASSWORD"):
         read_env_config(tmp_path / ".env")
+
+
+def test_cli_registers_hourly_grid_export_strategy(monkeypatch):
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "sample.py",
+            "power_station_grid_export_per_hour_to_csv",
+            "--date",
+            "2024-01-01",
+            "--file_name",
+            "grid-export.csv",
+            "--time_zone",
+            "PC",
+            "--export_sign",
+            "negative",
+        ],
+    )
+
+    args = parse_args()
+
+    assert args.strategy == "power_station_grid_export_per_hour_to_csv"
+    assert args.date == "2024-01-01"
+    assert args.file_name == "grid-export.csv"
+    assert args.time_zone == "PC"
+    assert args.export_sign == "negative"
+    assert args.strategy in STRATEGY_REGISTRY
+
+
+def test_cli_requires_time_zone_mode_for_hourly_grid_export(monkeypatch, capsys):
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "sample.py",
+            "power_station_grid_export_per_hour_to_csv",
+            "--date",
+            "2024-01-01",
+            "--file_name",
+            "grid-export.csv",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as error:
+        parse_args()
+
+    assert error.value.code == 2
+    assert "--time_zone is required" in capsys.readouterr().err
+
+
+def test_cli_rejects_numeric_time_zone(monkeypatch):
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "sample.py",
+            "power_station_grid_export_per_hour_to_csv",
+            "--date",
+            "2024-01-01",
+            "--file_name",
+            "grid-export.csv",
+            "--time_zone",
+            "1",
+        ],
+    )
+
+    with pytest.raises(SystemExit):
+        parse_args()

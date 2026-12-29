@@ -14,5 +14,9 @@ HistoryDataQueryPowerStationByHistoryForDaily = "HistoryData/QueryPowerStationBy
 
 PowerStationV1GetPowerCharts= "v1/PowerStation/GetPowerCharts"
 PowerStationV1GetEnergeStatisticsCharts= "v1/PowerStation/GetEnergeStatisticsCharts"
+PowerStationV1GetBasicInfo = "/sems-plant/api/portal/stations/basic/info"
+PowerStationV1PowerStatisticsAndPreV2 = (
+    "/sems-plant/api/v1/hems/power/statisticsAndPreV2"
+)
 
 ReportDataV1GetPowerStationPowerReportDetialByMonth = "v1/ReportData/GetPowerStationPowerReportDetialByMonth"

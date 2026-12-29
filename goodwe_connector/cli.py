@@ -7,15 +7,20 @@ import os
 import time
 from pathlib import Path
 from typing import Mapping
-
 from dotenv import load_dotenv
-
 from goodwe_connector.goodwe_api import GoodweApi
 from goodwe_connector.goodwe_context import GoodweContext
+from goodwe_connector.goodwe_logger.goodwe_api_logger import GoodweApiLogger
 from goodwe_connector.strategies.power_generation_between_dates import PowerGenerationBetweenDays
 from goodwe_connector.strategies.power_generation_between_dates_to_csv import PowerGenerationBetweenDaysToCsv
 from goodwe_connector.strategies.power_generation_per_day import PowerGenerationPerDay
 from goodwe_connector.strategies.power_station_generated_every_five_minutes_per_day import PowerStationGeneratedEveryFiveMinutesPerDay
+from goodwe_connector.strategies.power_station_grid_export_per_hour_to_csv import (
+    PowerStationGridExportPerHourToCsv,
+)
+from goodwe_connector.strategies.power_station_grid_export_per_hour_by_range_of_days_to_csv import (
+    PowerStationGridExportPerHourByRangeOfDaysToCsv,
+)
 from goodwe_connector.strategies.power_station_monitor_detail import PowerStationMonitorDetail
 
 STRATEGY_REGISTRY = {
@@ -24,7 +29,11 @@ STRATEGY_REGISTRY = {
     "power_generation_between_days_to_csv": PowerGenerationBetweenDaysToCsv,
     "power_station_monitor_detail": PowerStationMonitorDetail,
     "power_station_generated_every_five_minutes_per_day": PowerStationGeneratedEveryFiveMinutesPerDay,
+    "power_station_grid_export_per_hour_to_csv": PowerStationGridExportPerHourToCsv,
+    "power_station_grid_export_per_hour_by_range_of_days_to_csv": PowerStationGridExportPerHourByRangeOfDaysToCsv,
 }
+GRID_EXPORT_STRATEGY = "power_station_grid_export_per_hour_to_csv"
+GRID_EXPORT_RANGE_STRATEGY = "power_station_grid_export_per_hour_by_range_of_days_to_csv"
 
 
 def read_env_config(env_file: Path | None = None) -> dict[str, str]:
@@ -68,7 +77,39 @@ def parse_args():
     parser.add_argument("--month", type=int, help="Month")
     parser.add_argument("--file_name", type=str, help="CSV file name")
     parser.add_argument("--show_info", action="store_true", help="Show info (for CSV strategy)")
-    return parser.parse_args()
+    parser.add_argument(
+        "--time_zone",
+        choices=("LOCAL_STATION", "PC"),
+        help="Timezone source for the hourly grid-export CSV (required for this strategy)",
+    )
+    parser.add_argument(
+        "--export_sign",
+        choices=("positive", "negative"),
+        default="positive",
+        help="pGrid sign representing export (defaults to positive)",
+    )
+    args = parser.parse_args()
+    grid_export_strategies = {GRID_EXPORT_STRATEGY, GRID_EXPORT_RANGE_STRATEGY}
+    if args.strategy in grid_export_strategies and args.time_zone is None:
+        parser.error("--time_zone is required for hourly grid-export CSV strategies.")
+    if args.strategy not in grid_export_strategies and args.time_zone is not None:
+        parser.error("--time_zone can only be used with hourly grid-export CSV strategies.")
+    if args.strategy == GRID_EXPORT_RANGE_STRATEGY:
+        missing = [
+            option
+            for option, value in (
+                ("--start_date", args.start_date),
+                ("--end_date", args.end_date),
+                ("--file_name", args.file_name),
+            )
+            if value is None
+        ]
+        if missing:
+            parser.error(
+                f"{', '.join(missing)} required for "
+                f"{GRID_EXPORT_RANGE_STRATEGY}."
+            )
+    return args
 
 
 def build_context(args, config: Mapping[str, str]):
@@ -100,8 +141,26 @@ def build_context(args, config: Mapping[str, str]):
         strategy_kwargs["file_name"] = args.file_name
     if args.show_info:
         strategy_kwargs["show_info"] = args.show_info
+    if args.time_zone is not None:
+        strategy_kwargs["time_zone"] = args.time_zone
+    if args.export_sign != "positive":
+        strategy_kwargs["export_sign"] = args.export_sign
 
     return GoodweContext(goodwe_api=goodweapi, strategy=strategy_cls(**strategy_kwargs))
+
+
+def log_cli_parameters(args, data: object) -> None:
+    """Log the CLI input parameters and strategy output."""
+    logger = GoodweApiLogger(isLogging=True)
+    input_parameters = vars(args)
+    logger.info(
+        "CLI input parameters: %s",
+        json.dumps(input_parameters, sort_keys=True, ensure_ascii=False, default=str),
+    )
+    logger.info(
+        "CLI output data: %s",
+        json.dumps(data, sort_keys=True, ensure_ascii=False, default=str),
+    )
 
 
 def main():
@@ -111,6 +170,7 @@ def main():
     config = read_env_config()
     context = build_context(args, config)
     data = context.process()
+    log_cli_parameters(args, data)
     if data is not None:
         print(json.dumps(data, indent=4))
 

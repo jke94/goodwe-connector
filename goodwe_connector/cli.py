@@ -7,11 +7,10 @@ import os
 import time
 from pathlib import Path
 from typing import Mapping
-
 from dotenv import load_dotenv
-
 from goodwe_connector.goodwe_api import GoodweApi
 from goodwe_connector.goodwe_context import GoodweContext
+from goodwe_connector.goodwe_logger.goodwe_api_logger import GoodweApiLogger
 from goodwe_connector.strategies.power_generation_between_dates import PowerGenerationBetweenDays
 from goodwe_connector.strategies.power_generation_between_dates_to_csv import PowerGenerationBetweenDaysToCsv
 from goodwe_connector.strategies.power_generation_per_day import PowerGenerationPerDay
@@ -150,6 +149,20 @@ def build_context(args, config: Mapping[str, str]):
     return GoodweContext(goodwe_api=goodweapi, strategy=strategy_cls(**strategy_kwargs))
 
 
+def log_cli_parameters(args, data: object) -> None:
+    """Log the CLI input parameters and strategy output."""
+    logger = GoodweApiLogger(isLogging=True)
+    input_parameters = vars(args)
+    logger.info(
+        "CLI input parameters: %s",
+        json.dumps(input_parameters, sort_keys=True, ensure_ascii=False, default=str),
+    )
+    logger.info(
+        "CLI output data: %s",
+        json.dumps(data, sort_keys=True, ensure_ascii=False, default=str),
+    )
+
+
 def main():
     start_time = time.time()
     args = parse_args()
@@ -157,6 +170,7 @@ def main():
     config = read_env_config()
     context = build_context(args, config)
     data = context.process()
+    log_cli_parameters(args, data)
     if data is not None:
         print(json.dumps(data, indent=4))
 

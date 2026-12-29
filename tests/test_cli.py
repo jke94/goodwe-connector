@@ -1,6 +1,15 @@
+import argparse
+import json
+import logging
+
 import pytest
 
-from goodwe_connector.cli import STRATEGY_REGISTRY, parse_args, read_env_config
+from goodwe_connector.cli import (
+    STRATEGY_REGISTRY,
+    log_cli_parameters,
+    parse_args,
+    read_env_config,
+)
 
 
 def test_read_env_config_loads_credentials_from_env_file(tmp_path, monkeypatch):
@@ -138,3 +147,21 @@ def test_cli_rejects_numeric_time_zone(monkeypatch):
 
     with pytest.raises(SystemExit):
         parse_args()
+
+
+def test_log_cli_parameters_logs_input_and_output(caplog):
+    args = argparse.Namespace(
+        strategy="power_generation_per_day",
+        date="2024-01-01",
+        file_name=None,
+    )
+    data = {"2024-01-01": 12.5}
+
+    with caplog.at_level(logging.INFO):
+        log_cli_parameters(args, data)
+
+    assert "CLI input parameters:" in caplog.text
+    assert '"strategy": "power_generation_per_day"' in caplog.text
+    assert '"date": "2024-01-01"' in caplog.text
+    assert "CLI output data:" in caplog.text
+    assert json.dumps(data, sort_keys=True) in caplog.text

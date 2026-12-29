@@ -6,6 +6,7 @@ from math import isfinite
 from json import JSONDecodeError
 from json import loads
 from re import fullmatch
+from time import sleep
 from typing import Literal
 from urllib.parse import quote
 from goodwe_connector.goodwe_auth.goodwe_api_authorization import GoodweApiAuth
@@ -21,10 +22,15 @@ from goodwe_connector.data_transformers import (
     parse_daily_generation,
     parse_generation_series,
     parse_hourly_grid_export,
+    parse_hourly_grid_export_and_solar_production,
     write_generation_to_csv,
     write_hourly_grid_export_to_csv,
+    write_hourly_grid_export_and_solar_production_to_csv,
 )
 from requests.exceptions import RequestException
+
+STATION_HISTORY_REQUEST_DELAY_SECONDS = 5
+
 
 class GoodweApi(GoodweApiAuth):
     """_summary_
@@ -65,7 +71,13 @@ class GoodweApi(GoodweApiAuth):
             if not isinstance(response, dict):
                 self._logger.warning("SEMS+ API returned an unexpected response.")
                 return None
-            if str(response.get("code")) not in {"0", "00000"}:
+            response_code = str(response.get("code"))
+            if response_code == "GY0429":
+                self._logger.warning("SEMS+ API rate limit reached (GY0429).")
+                raise RuntimeError(
+                    "SEMS+ rate limit reached (GY0429); wait before retrying."
+                )
+            if response_code not in {"0", "00000"}:
                 self._logger.warning(
                     "SEMS+ API request failed (code=%s): %s",
                     response.get("code"),
@@ -79,6 +91,11 @@ class GoodweApi(GoodweApiAuth):
             return None
 
         except RequestException as e:
+            if getattr(getattr(e, "response", None), "status_code", None) == 429:
+                self._logger.warning("SEMS+ API rate limit reached (HTTP 429).")
+                raise RuntimeError(
+                    "SEMS+ rate limit reached (HTTP 429); wait before retrying."
+                ) from e
             self._logger.warning(f'{e}')
             return None
         finally:
@@ -294,20 +311,107 @@ class GoodweApi(GoodweApiAuth):
         uses undocumented SEMS+ endpoints.
         """
         offset = self._resolve_time_zone_offset(date, time_zone)
-        day_start = datetime.combine(date.date(), clock_time.min)
-        day_end = day_start + timedelta(days=1)
+        hourly_export = self._get_hourly_grid_export_for_date(
+            date,
+            offset,
+            export_sign,
+        )
+        write_hourly_grid_export_to_csv(hourly_export, file_name)
+
+    def get_power_station_grid_export_per_hour_by_range_of_days_to_csv(
+        self,
+        start_date: datetime,
+        end_date: datetime,
+        file_name: str,
+        time_zone: Literal["LOCAL_STATION", "PC"],
+        export_sign: str = "positive",
+    ) -> None:
+        """Export hourly grid export and solar production for an inclusive date range."""
+        if time_zone not in {"LOCAL_STATION", "PC"}:
+            raise ValueError("time_zone must be 'LOCAL_STATION' or 'PC'.")
+        if export_sign not in {"positive", "negative"}:
+            raise ValueError("export_sign must be 'positive' or 'negative'.")
+
+        first_day = datetime.combine(start_date.date(), clock_time.min)
+        last_day = datetime.combine(end_date.date(), clock_time.min)
+        hourly_power = []
+        if first_day <= last_day:
+            station_offset = (
+                self._get_station_time_zone_offset()
+                if time_zone == "LOCAL_STATION"
+                else None
+            )
+            current_day = first_day
+            while current_day <= last_day:
+                if current_day > first_day:
+                    sleep(STATION_HISTORY_REQUEST_DELAY_SECONDS)
+                offset = (
+                    -station_offset
+                    if station_offset is not None
+                    else self._resolve_time_zone_offset(current_day, time_zone)
+                )
+                history = self._request_station_power_history_for_date(
+                    current_day,
+                    offset,
+                    ["pGrid", "pSystem"],
+                )
+                hourly_power.extend(
+                    parse_hourly_grid_export_and_solar_production(
+                        history,
+                        current_day,
+                        current_day,
+                        export_sign,
+                    )
+                )
+                current_day += timedelta(days=1)
+
+        write_hourly_grid_export_and_solar_production_to_csv(hourly_power, file_name)
+
+    def _get_hourly_grid_export_for_date(
+        self,
+        date: datetime,
+        offset: float,
+        export_sign: str,
+    ) -> list[dict]:
+        history = self._request_station_power_history_for_date(
+            date,
+            offset,
+            ["pGrid"],
+        )
+        return parse_hourly_grid_export(history, date, export_sign)
+
+    def _request_station_power_history_for_date(
+        self,
+        date: datetime,
+        offset: float,
+        items: list[str],
+    ) -> dict:
+        return self._request_station_power_history_for_range(
+            date,
+            date,
+            offset,
+            items,
+        )
+
+    def _request_station_power_history_for_range(
+        self,
+        start_date: datetime,
+        end_date: datetime,
+        offset: float,
+        items: list[str],
+    ) -> dict:
+        day_start = datetime.combine(start_date.date(), clock_time.min)
+        day_end = datetime.combine(end_date.date(), clock_time.min) + timedelta(days=1)
         payload = {
             "stationId": self.system_id,
-            "items": ["pGrid"],
+            "items": items,
             "timeScale": 1,
             "timeZone": offset,
             "startTime": day_start.strftime("%Y-%m-%d %H:%M:%S"),
             "endTime": day_end.strftime("%Y-%m-%d %H:%M:%S"),
         }
 
-        history = self._request_station_power_history(payload)
-        hourly_export = parse_hourly_grid_export(history, date, export_sign)
-        write_hourly_grid_export_to_csv(hourly_export, file_name)
+        return self._request_station_power_history(payload)
     
     # TODO: Pending to move this logic to power_generation_between_dates.py
     def get_power_generation_between_dates(self, 

@@ -13,6 +13,9 @@ from goodwe_connector.goodwe_context import GoodweContext
 from goodwe_connector.strategies.power_station_grid_export_per_hour_to_csv import (
     PowerStationGridExportPerHourToCsv,
 )
+from goodwe_connector.strategies.power_station_grid_export_per_hour_by_range_of_days_to_csv import (
+    PowerStationGridExportPerHourByRangeOfDaysToCsv,
+)
 
 
 def _power_history(start: datetime) -> dict:
@@ -34,6 +37,27 @@ def _power_history(start: datetime) -> dict:
                     for minute in range(1441)
                 ],
             }
+        ]
+    }
+
+
+def _power_history_with_solar(
+    start: datetime,
+    duration_minutes: int = 1440,
+) -> dict:
+    return {
+        "dataList": [
+            {
+                "item": item,
+                "powerData": [
+                    {
+                        "tp": (start + timedelta(minutes=minute)).isoformat(sep=" "),
+                        "power": power,
+                    }
+                    for minute in range(duration_minutes + 1)
+                ],
+            }
+            for item, power in (("pGrid", 2), ("pSystem", 4))
         ]
     }
 
@@ -206,6 +230,186 @@ def test_api_fetches_station_history_and_writes_hourly_csv(tmp_path):
     assert rows[-1]["ExportedkWh"] == ""
 
 
+def test_api_fetches_each_day_with_a_delay_when_pc_offset_is_constant(
+    monkeypatch,
+    tmp_path,
+):
+    start_date = datetime(2024, 1, 1)
+    end_date = datetime(2024, 1, 2)
+    output_path = tmp_path / "grid-export-range.csv"
+    delays = []
+    monkeypatch.setattr("goodwe_connector.goodwe_api.sleep", delays.append)
+
+    monkeypatch.setattr(
+        GoodweApi,
+        "_get_pc_time_zone_offset",
+        staticmethod(lambda date: 1.0),
+    )
+
+    class StubGoodweApi(GoodweApi):
+        def __init__(self):
+            super().__init__("station-1", "account", "password")
+            self.calls = []
+
+        def _GoodweApi__call(self, url, payload):
+            self.calls.append((url, payload))
+            request_date = datetime.strptime(payload["startTime"], "%Y-%m-%d %H:%M:%S")
+            request_end = datetime.strptime(payload["endTime"], "%Y-%m-%d %H:%M:%S")
+            duration_minutes = int((request_end - request_date).total_seconds() // 60)
+            return _power_history_with_solar(request_date, duration_minutes)
+
+    api = StubGoodweApi()
+    api.get_power_station_grid_export_per_hour_by_range_of_days_to_csv(
+        start_date,
+        end_date,
+        str(output_path),
+        time_zone="PC",
+    )
+
+    assert len(api.calls) == 2
+    assert [payload["timeZone"] for _, payload in api.calls] == [-1.0, -1.0]
+    assert [payload["items"] for _, payload in api.calls] == [
+        ["pGrid", "pSystem"],
+        ["pGrid", "pSystem"],
+    ]
+    assert [payload["startTime"] for _, payload in api.calls] == [
+        "2024-01-01 00:00:00",
+        "2024-01-02 00:00:00",
+    ]
+    assert [payload["endTime"] for _, payload in api.calls] == [
+        "2024-01-02 00:00:00",
+        "2024-01-03 00:00:00",
+    ]
+    assert delays == [5]
+    with output_path.open(encoding="utf-8-sig", newline="") as csv_file:
+        reader = csv.DictReader(csv_file, delimiter=";")
+        rows = list(reader)
+    assert len(rows) == 48
+    assert reader.fieldnames == [
+        "Date",
+        "FromHour",
+        "ToHour",
+        "ExportedkWh",
+        "SolarProductionkWh",
+    ]
+    assert rows[0]["Date"] == "2024-01-01"
+    assert rows[0]["ExportedkWh"] == "2,0"
+    assert rows[0]["SolarProductionkWh"] == "4,0"
+    assert rows[24]["Date"] == "2024-01-02"
+    assert rows[24]["SolarProductionkWh"] == "4,0"
+    assert rows[-1]["FromHour"] == "23:00"
+    assert rows[-1]["SolarProductionkWh"] == "4,0"
+
+
+def test_api_starts_a_new_history_request_when_pc_offset_changes(
+    monkeypatch,
+    tmp_path,
+):
+    start_date = datetime(2024, 1, 1)
+    end_date = datetime(2024, 1, 2)
+    delays = []
+    monkeypatch.setattr("goodwe_connector.goodwe_api.sleep", delays.append)
+    monkeypatch.setattr(
+        GoodweApi,
+        "_get_pc_time_zone_offset",
+        staticmethod(lambda date: float(date.day)),
+    )
+
+    class StubGoodweApi(GoodweApi):
+        def __init__(self):
+            super().__init__("station-1", "account", "password")
+            self.calls = []
+
+        def _GoodweApi__call(self, url, payload):
+            self.calls.append((url, payload))
+            request_start = datetime.strptime(
+                payload["startTime"],
+                "%Y-%m-%d %H:%M:%S",
+            )
+            request_end = datetime.strptime(
+                payload["endTime"],
+                "%Y-%m-%d %H:%M:%S",
+            )
+            duration_minutes = int(
+                (request_end - request_start).total_seconds() // 60
+            )
+            return _power_history_with_solar(request_start, duration_minutes)
+
+    api = StubGoodweApi()
+    api.get_power_station_grid_export_per_hour_by_range_of_days_to_csv(
+        start_date,
+        end_date,
+        str(tmp_path / "pc-offset-range.csv"),
+        time_zone="PC",
+    )
+
+    assert [payload["timeZone"] for _, payload in api.calls] == [-1.0, -2.0]
+    assert [payload["startTime"] for _, payload in api.calls] == [
+        "2024-01-01 00:00:00",
+        "2024-01-02 00:00:00",
+    ]
+    assert delays == [5]
+
+
+def test_api_spaces_long_local_station_ranges_between_daily_requests(
+    monkeypatch,
+    tmp_path,
+):
+    start_date = datetime(2024, 1, 1)
+    end_date = datetime(2024, 1, 16)
+    output_path = tmp_path / "long-grid-export-range.csv"
+    delays = []
+    monkeypatch.setattr("goodwe_connector.goodwe_api.sleep", delays.append)
+
+    class StubGoodweApi(GoodweApi):
+        def __init__(self):
+            super().__init__("station-1", "account", "password")
+            self.calls = []
+
+        def _GoodweApi__call(self, url, payload):
+            self.calls.append((url, payload))
+            if url.startswith(PowerStationV1GetBasicInfo):
+                return {"timeZone": "UTC+01:00"}
+
+            request_start = datetime.strptime(payload["startTime"], "%Y-%m-%d %H:%M:%S")
+            request_end = datetime.strptime(payload["endTime"], "%Y-%m-%d %H:%M:%S")
+            duration_minutes = int(
+                (request_end - request_start).total_seconds() // 60
+            )
+            return _power_history_with_solar(request_start, duration_minutes)
+
+    api = StubGoodweApi()
+    api.get_power_station_grid_export_per_hour_by_range_of_days_to_csv(
+        start_date,
+        end_date,
+        str(output_path),
+        time_zone="LOCAL_STATION",
+    )
+
+    history_calls = [
+        (url, payload)
+        for url, payload in api.calls
+        if url == PowerStationV1PowerStatisticsAndPreV2
+    ]
+    assert len(history_calls) == 16
+    assert [
+        (payload["startTime"], payload["endTime"])
+        for _, payload in history_calls
+    ] == [
+        (
+            f"{start_date + timedelta(days=day):%Y-%m-%d} 00:00:00",
+            f"{start_date + timedelta(days=day + 1):%Y-%m-%d} 00:00:00",
+        )
+        for day in range(16)
+    ]
+    assert delays == [5] * 15
+    with output_path.open(encoding="utf-8-sig", newline="") as csv_file:
+        rows = list(csv.DictReader(csv_file, delimiter=";"))
+    assert len(rows) == 16 * 24
+    assert rows[0]["SolarProductionkWh"] == "4,0"
+    assert rows[-1]["SolarProductionkWh"] == "4,0"
+
+
 def test_grid_export_strategy_delegates_to_api():
     class FakeGoodweApi:
         def __init__(self):
@@ -231,6 +435,40 @@ def test_grid_export_strategy_delegates_to_api():
 
     assert context.process() is None
     assert api.calls == [(target_date, "grid-export.csv", "PC", "positive")]
+
+
+def test_grid_export_range_strategy_delegates_to_api():
+    class FakeGoodweApi:
+        def __init__(self):
+            self.calls = []
+
+        def get_power_station_grid_export_per_hour_by_range_of_days_to_csv(
+            self,
+            start_date,
+            end_date,
+            file_name,
+            time_zone,
+            export_sign,
+        ):
+            self.calls.append(
+                (start_date, end_date, file_name, time_zone, export_sign)
+            )
+
+    api = FakeGoodweApi()
+    start_date = datetime(2024, 1, 1)
+    end_date = datetime(2024, 1, 2)
+    strategy = PowerStationGridExportPerHourByRangeOfDaysToCsv(
+        start_date,
+        end_date,
+        "grid-export.csv",
+        time_zone="LOCAL_STATION",
+    )
+    context = GoodweContext(goodwe_api=api, strategy=strategy)
+
+    assert context.process() is None
+    assert api.calls == [
+        (start_date, end_date, "grid-export.csv", "LOCAL_STATION", "positive")
+    ]
 
 
 def test_api_sends_station_history_as_json_and_uses_existing_sems_plus_auth(tmp_path):

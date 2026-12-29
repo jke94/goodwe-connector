@@ -19,6 +19,9 @@ from goodwe_connector.strategies.power_station_generated_every_five_minutes_per_
 from goodwe_connector.strategies.power_station_grid_export_per_hour_to_csv import (
     PowerStationGridExportPerHourToCsv,
 )
+from goodwe_connector.strategies.power_station_grid_export_per_hour_by_range_of_days_to_csv import (
+    PowerStationGridExportPerHourByRangeOfDaysToCsv,
+)
 from goodwe_connector.strategies.power_station_monitor_detail import PowerStationMonitorDetail
 
 STRATEGY_REGISTRY = {
@@ -28,8 +31,10 @@ STRATEGY_REGISTRY = {
     "power_station_monitor_detail": PowerStationMonitorDetail,
     "power_station_generated_every_five_minutes_per_day": PowerStationGeneratedEveryFiveMinutesPerDay,
     "power_station_grid_export_per_hour_to_csv": PowerStationGridExportPerHourToCsv,
+    "power_station_grid_export_per_hour_by_range_of_days_to_csv": PowerStationGridExportPerHourByRangeOfDaysToCsv,
 }
 GRID_EXPORT_STRATEGY = "power_station_grid_export_per_hour_to_csv"
+GRID_EXPORT_RANGE_STRATEGY = "power_station_grid_export_per_hour_by_range_of_days_to_csv"
 
 
 def read_env_config(env_file: Path | None = None) -> dict[str, str]:
@@ -85,10 +90,26 @@ def parse_args():
         help="pGrid sign representing export (defaults to positive)",
     )
     args = parser.parse_args()
-    if args.strategy == GRID_EXPORT_STRATEGY and args.time_zone is None:
-        parser.error("--time_zone is required for power_station_grid_export_per_hour_to_csv.")
-    if args.strategy != GRID_EXPORT_STRATEGY and args.time_zone is not None:
-        parser.error("--time_zone can only be used with power_station_grid_export_per_hour_to_csv.")
+    grid_export_strategies = {GRID_EXPORT_STRATEGY, GRID_EXPORT_RANGE_STRATEGY}
+    if args.strategy in grid_export_strategies and args.time_zone is None:
+        parser.error("--time_zone is required for hourly grid-export CSV strategies.")
+    if args.strategy not in grid_export_strategies and args.time_zone is not None:
+        parser.error("--time_zone can only be used with hourly grid-export CSV strategies.")
+    if args.strategy == GRID_EXPORT_RANGE_STRATEGY:
+        missing = [
+            option
+            for option, value in (
+                ("--start_date", args.start_date),
+                ("--end_date", args.end_date),
+                ("--file_name", args.file_name),
+            )
+            if value is None
+        ]
+        if missing:
+            parser.error(
+                f"{', '.join(missing)} required for "
+                f"{GRID_EXPORT_RANGE_STRATEGY}."
+            )
     return args
 
 
